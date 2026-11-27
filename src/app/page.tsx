@@ -2,16 +2,17 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, Field, Pill } from "@/components/ui";
-import { listTrips, newId, saveTrip, subscribe } from "@/lib/store";
-import { addDays, fmtDay, fmtMoney, nightsBetween } from "@/lib/dates";
-import { planTotal } from "@/lib/plan";
+import { Icon, Photo, Shell } from "@/components/ui";
+import { listTrips, subscribe } from "@/lib/store";
+import { useCurrentUser } from "@/lib/user";
+import { fmtDay, fmtMoney } from "@/lib/dates";
+import { combos } from "@/lib/plan";
+import { destinationScene } from "@/lib/scene";
 import type { Trip } from "@/lib/types";
-import { useRouter } from "next/navigation";
 
 export default function Home() {
+  const { user } = useCurrentUser();
   const [trips, setTrips] = useState<Trip[] | null>(null);
-  const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const load = useCallback(() => listTrips().then(setTrips).catch((e) => setError(e.message)), []);
 
@@ -21,108 +22,71 @@ export default function Home() {
   }, [load]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Your trips</h1>
-          <p className="text-sm text-muted">Shared between the two of you</p>
+    <Shell
+      people={user ? [user] : []}
+      side={
+        <>
+          <Link href="/" aria-current="true">
+            <Icon k="trips" />
+            <span>Trips</span>
+          </Link>
+          <Link href="/new">
+            <Icon k="start" />
+            <span>New trip</span>
+          </Link>
+        </>
+      }
+    >
+      <div className="hero tall">
+        <Photo kind="faro" />
+        <div className="hc">
+          <h1>Where next?</h1>
+          <p>{user ? `Plan it together, ${user}` : "Plan it together"}</p>
         </div>
-        {!creating && <Button onClick={() => setCreating(true)}>+ New trip</Button>}
       </div>
-
-      {creating && <NewTrip onCancel={() => setCreating(false)} />}
-      {error && <p className="text-sm text-red-600">{error}</p>}
-
-      {trips?.length === 0 && !creating && (
-        <Card className="text-center">
-          <p className="text-muted">No trips yet. Start one and add flights, stays and things to do as you find them.</p>
-        </Card>
-      )}
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        {trips?.map((t) => {
-          const total = planTotal(t);
-          return (
-            <Link key={t.id} href={`/trip/${t.id}`}>
-              <Card className="h-full transition hover:border-brand">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="truncate text-lg font-bold">{t.name}</h2>
-                    <p className="text-sm text-muted">
-                      {t.origin} → {t.destination} · {fmtDay(t.startDate)} – {fmtDay(t.endDate)}
-                    </p>
+      <div className="sheet">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 14 }}>
+          <h2 className="sec" style={{ margin: 0 }}>Your trips</h2>
+          <Link href="/new" className="btn sm">+ New trip</Link>
+        </div>
+        {error && <p className="err">{error}</p>}
+        {trips?.length === 0 && (
+          <div className="card empty">
+            <p style={{ marginTop: 0 }}>No trips yet. Start with a place in mind, or let Travl find somewhere cheap for your dates.</p>
+            <Link href="/new" className="btn">Plan a trip</Link>
+          </div>
+        )}
+        <div className="trips">
+          {trips?.map((t) => {
+            const best = combos(t)[0];
+            const cheapestFlight = Math.min(...(t.grid?.cells ?? []).map((c) => c.price ?? Infinity));
+            return (
+              <Link key={t.id} href={`/trip/${t.id}`} className="tcard">
+                <Photo kind={destinationScene(t.destination, t.destAirport)} q={t.destination} w={700} />
+                <div className="in">
+                  <div>
+                    <b>{t.name}</b>
+                    <span className="muted">
+                      Around {fmtDay(t.centerDate)} · {t.nights} nights
+                    </span>
                   </div>
-                  <Pill>{nightsBetween(t.startDate, t.endDate)} nights</Pill>
+                  {best ? (
+                    <div style={{ textAlign: "right" }}>
+                      <div className="price">{fmtMoney(best.total, t.currency)}</div>
+                      <span className="muted">whole trip</span>
+                    </div>
+                  ) : Number.isFinite(cheapestFlight) ? (
+                    <div style={{ textAlign: "right" }}>
+                      <div className="price">{fmtMoney(cheapestFlight, t.currency)}</div>
+                      <span className="muted">flights from</span>
+                    </div>
+                  ) : null}
                 </div>
-                <div className="mt-3 flex items-center justify-between text-sm">
-                  <span className="text-muted">{t.options.length} options saved</span>
-                  {total > 0 && <span className="font-semibold">Plan: {fmtMoney(total, t.currency)}</span>}
-                </div>
-              </Card>
-            </Link>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function NewTrip({ onCancel }: { onCancel: () => void }) {
-  const router = useRouter();
-  const start = addDays(new Date().toISOString().slice(0, 10), 60);
-  const [f, setF] = useState({
-    name: "",
-    destination: "",
-    origin: "LHR",
-    destAirport: "",
-    startDate: start,
-    endDate: addDays(start, 4),
-    travellers: 2,
-    currency: "GBP",
-  });
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-    setF({ ...f, [k]: k === "travellers" ? Number(e.target.value) : e.target.value });
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const now = new Date().toISOString();
-    const trip: Trip = {
-      id: newId(),
-      ...f,
-      name: f.name || f.destination,
-      origin: f.origin.toUpperCase(),
-      destAirport: f.destAirport.toUpperCase(),
-      options: [],
-      createdAt: now,
-      updatedAt: now,
-    };
-    await saveTrip(trip);
-    router.push(`/trip/${trip.id}`);
-  }
-
-  return (
-    <Card>
-      <form onSubmit={submit} className="grid grid-cols-2 gap-3">
-        <Field className="col-span-2" label="Destination city" required value={f.destination} onChange={set("destination")} placeholder="Lisbon" />
-        <Field className="col-span-2" label="Trip name (optional)" value={f.name} onChange={set("name")} placeholder="Anniversary in Lisbon" />
-        <Field label="Flying from (airport code)" required maxLength={3} value={f.origin} onChange={set("origin")} placeholder="LHR" />
-        <Field label="Flying to (airport code)" required maxLength={3} value={f.destAirport} onChange={set("destAirport")} placeholder="LIS" />
-        <Field label="Leave" type="date" required value={f.startDate} onChange={set("startDate")} />
-        <Field label="Return" type="date" required min={f.startDate} value={f.endDate} onChange={set("endDate")} />
-        <Field label="Travellers" type="number" min={1} max={9} value={f.travellers} onChange={set("travellers")} />
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted">
-          Currency
-          <select value={f.currency} onChange={set("currency")} className="min-h-10 rounded-xl border border-line bg-bg px-3 text-ink">
-            {["GBP", "EUR", "USD"].map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        </label>
-        <div className="col-span-2 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
-          <Button type="submit">Create trip</Button>
+              </Link>
+            );
+          })}
         </div>
-      </form>
-    </Card>
+      </div>
+    </Shell>
   );
 }

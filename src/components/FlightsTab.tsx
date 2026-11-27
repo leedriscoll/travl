@@ -1,272 +1,276 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { addDays, fmtDay, fmtDuration, fmtMoney, nightsBetween } from "@/lib/dates";
-import type { FlexResponse, FlightResult, FlightSearchResponse } from "@/lib/types";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { deleteTrip } from "@/lib/store";
+import { addDays, fmtDay, fmtMoney, fmtShort, todayIso } from "@/lib/dates";
+import { cell, tripDates } from "@/lib/plan";
+import { ALL_HOME, HOME_AIRPORTS, airportName } from "@/lib/airports";
+import { googleFlightsUrl } from "@/lib/links";
+import type { GridCell } from "@/lib/types";
 import type { TripActions } from "./TripView";
-import { OptionList } from "./TripView";
-import { Button, Card, Field, Pill } from "./ui";
+import { Field } from "./ui";
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  const body = await res.json();
-  if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
-  return body as T;
+export type AirportFilter = "all" | "local" | "london";
+export const FILTERS: { id: AirportFilter; label: string }[] = [
+  { id: "all", label: "Any home airport" },
+  { id: "local", label: "Bristol or Cardiff" },
+  { id: "london", label: "London" },
+];
+export function filterOrigins(origins: string[], f: AirportFilter) {
+  if (f === "all") return origins;
+  return origins.filter((o) => HOME_AIRPORTS.find((a) => a.code === o)?.group === f);
+}
+
+export function checkedAt(iso: string) {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? `${time} today` : `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${time}`;
 }
 
 export function FlightsTab(a: TripActions) {
   const { trip } = a;
-  const tripLen = nightsBetween(trip.startDate, trip.endDate);
-  const [q, setQ] = useState({ from: trip.origin, to: trip.destAirport, depart: trip.startDate });
-  const ret = addDays(q.depart, tripLen);
-  const [flex, setFlex] = useState<(FlexResponse & { at?: string }) | null>(
-    trip.lastFlex && trip.lastFlex.from === trip.origin && trip.lastFlex.to === trip.destAirport ? trip.lastFlex : null,
-  );
-  const [results, setResults] = useState<FlightSearchResponse | null>(null);
-  const [loading, setLoading] = useState<"" | "flex" | "search">("");
-  const [error, setError] = useState("");
-  const [manual, setManual] = useState(false);
-
-  const params = (depart: string) =>
-    new URLSearchParams({
-      from: q.from,
-      to: q.to,
-      depart,
-      return: addDays(depart, tripLen),
-      adults: String(trip.travellers),
-      currency: trip.currency,
-    });
-
-  async function search(depart = q.depart) {
-    setLoading("search");
-    setError("");
-    setQ((x) => ({ ...x, depart }));
-    try {
-      setResults(await getJson<FlightSearchResponse>(`/api/flights?${params(depart)}`));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading("");
-    }
-  }
-
-  async function checkDates() {
-    setLoading("flex");
-    setError("");
-    try {
-      const f = await getJson<FlexResponse>(`/api/flex?${params(q.depart)}&spread=3`);
-      const stamped = { ...f, at: new Date().toISOString(), from: q.from, to: q.to };
-      setFlex(stamped);
-      a.setLastFlex(stamped);
-      await search(q.depart);
-    } catch (e) {
-      setError((e as Error).message);
-      setLoading("");
-    }
-  }
-
-  useEffect(() => {
-    if (flex && !results) search(trip.startDate);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const cheapestDay = flex?.days.filter((d) => d.cheapest != null).sort((x, y) => x.cheapest! - y.cheapest!)[0];
-  const saving = flex?.basePrice != null && cheapestDay?.cheapest != null ? flex.basePrice - cheapestDay.cheapest : 0;
-  const maxPrice = Math.max(...(flex?.days.map((d) => d.cheapest ?? 0) ?? [0]));
-  const demo = flex?.demo || results?.demo;
-
-  function save(r: FlightResult) {
-    a.addOption({
-      kind: "flight",
-      title: `${r.airline}${r.stops === 0 ? " direct" : ""}`,
-      price: r.price,
-      link: r.link,
-      flight: {
-        from: q.from,
-        to: q.to,
-        departDate: r.departDate,
-        returnDate: r.returnDate,
-        airline: r.airline,
-        outbound: r.outbound,
-        stops: r.stops,
-        durationMins: r.durationMins,
-      },
-    });
-  }
+  const [filter, setFilter] = useState<AirportFilter>("all");
+  const [sel, setSel] = useState<{ origin: string; date: string } | null>(null);
+  const [editing, setEditing] = useState(false);
+  const dates = tripDates(trip);
+  const origins = filterOrigins(trip.origins, filter);
+  const cur = trip.currency;
+  const priced = (trip.grid?.cells ?? []).filter((c) => c.price != null && origins.includes(c.origin) && dates.includes(c.date));
+  const best = priced.reduce<GridCell | null>((m, c) => (!m || c.price! < m.price! ? c : m), null);
+  const dayLow = new Map(dates.map((d) => [d, Math.min(...priced.filter((c) => c.date === d).map((c) => c.price!))]));
+  const centreLow = dayLow.get(trip.centerDate);
+  const chosen = sel ? cell(trip, sel.origin, sel.date) : best;
 
   return (
-    <div className="flex flex-col gap-4">
-      <Card>
-        <h2 className="text-lg font-bold">Find flights</h2>
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Field label="From" maxLength={3} value={q.from} onChange={(e) => setQ({ ...q, from: e.target.value.toUpperCase() })} />
-          <Field label="To" maxLength={3} value={q.to} onChange={(e) => setQ({ ...q, to: e.target.value.toUpperCase() })} />
-          <Field label="Leave" type="date" value={q.depart} onChange={(e) => setQ({ ...q, depart: e.target.value })} />
-          <Field label={`Back (${tripLen} nights)`} type="date" value={ret} disabled />
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button onClick={checkDates} disabled={!!loading}>
-            {loading === "flex" ? "Checking 7 days…" : "Search ± 3 days"}
-          </Button>
-          <Button variant="soft" onClick={() => search()} disabled={!!loading}>
-            {loading === "search" ? "Searching…" : "Just these dates"}
-          </Button>
-        </div>
-        <p className="mt-2 text-xs text-muted">
-          Prices are round trip for {trip.travellers} {trip.travellers === 1 ? "person" : "people"}, keeping the trip at {tripLen} nights.
-        </p>
-        {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
-      </Card>
-
-      {demo && (
-        <p className="rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">
-          Sample prices: live flight search switches on once the SerpApi key is added.
-        </p>
-      )}
-
-      {flex && (
-        <Card>
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-lg font-bold">Cheapest by departure day</h2>
-            {flex.at && (
-              <span className="text-xs text-muted">
-                checked {new Date(flex.at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}
-              </span>
-            )}
-          </div>
-          {saving > 0 && cheapestDay && (
-            <div className="mt-2 rounded-xl bg-good-soft px-3 py-2 text-sm text-good">
-              <strong>
-                Leave {fmtDay(cheapestDay.departDate)}
-                {cheapestDay.returnDate && `, back ${fmtDay(cheapestDay.returnDate)}`}
-              </strong>{" "}
-              and save {fmtMoney(saving, flex.currency)} compared with your dates.
+    <>
+      {editing ? (
+        <EditTrip {...a} onDone={() => setEditing(false)} />
+      ) : (
+        <>
+          {best && (
+            <div className="tip">
+              <b>
+                Cheapest flight: {fmtDay(best.date)} from {airportName(best.origin)}, {fmtMoney(best.price, cur)}.
+              </b>{" "}
+              {best.date !== trip.centerDate && centreLow != null && Number.isFinite(centreLow) && centreLow > best.price! && (
+                <>
+                  That&apos;s {fmtMoney(centreLow - best.price!, cur)} less than the cheapest on {fmtShort(trip.centerDate, { weekday: "long" })}.
+                </>
+              )}
             </div>
           )}
-          {saving <= 0 && flex.basePrice != null && (
-            <div className="mt-2 rounded-xl bg-brand-soft px-3 py-2 text-sm text-brand">Your dates are already the cheapest nearby.</div>
-          )}
-          <div className="mt-3 grid grid-cols-7 items-end gap-1">
-            {flex.days.map((d) => {
-              const isBase = d.departDate === trip.startDate;
-              const isBest = d.departDate === cheapestDay?.departDate;
-              const isSel = d.departDate === q.depart && results;
-              const h = d.cheapest ? Math.max(18, (d.cheapest / maxPrice) * 96) : 6;
-              return (
-                <button
-                  key={d.departDate}
-                  disabled={d.cheapest == null}
-                  onClick={() => search(d.departDate)}
-                  className={`flex flex-col items-center gap-1 rounded-lg p-1 ${isSel ? "bg-brand-soft" : ""}`}
-                  title={d.airline}
-                >
-                  <span className={`text-[11px] font-semibold sm:text-xs ${isBest ? "text-good" : ""}`}>
-                    {d.cheapest != null ? fmtMoney(d.cheapest, flex.currency) : "–"}
-                  </span>
-                  <span
-                    className={`w-full rounded-md ${isBest ? "bg-good" : isBase ? "bg-brand" : "bg-line"}`}
-                    style={{ height: h }}
-                  />
-                  <span className="text-[11px] leading-tight text-muted sm:text-xs">
-                    {fmtDay(d.departDate).split(" ").slice(0, 2).join(" ")}
-                  </span>
-                  {isBase && <span className="text-[10px] font-semibold text-brand">yours</span>}
-                </button>
-              );
-            })}
+          <div className="chips" style={{ marginBottom: 10 }}>
+            {FILTERS.map((f) => (
+              <button key={f.id} className="chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
+                {f.label}
+              </button>
+            ))}
           </div>
-          <p className="mt-2 text-xs text-muted">Tap a day to see its flights.</p>
-        </Card>
-      )}
-
-      {results && (
-        <Card>
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-lg font-bold">
-              {fmtDay(q.depart)} – {fmtDay(ret)}
-            </h2>
-            {results.insights?.level && <Pill tone={results.insights.level === "low" ? "good" : "warn"}>Prices are {results.insights.level}</Pill>}
-          </div>
-          {results.results.length === 0 && <p className="mt-2 text-sm text-muted">No flights found for these dates.</p>}
-          <ul className="mt-2 divide-y divide-line">
-            {results.results.slice(0, 12).map((r, i) => {
-              const saved = trip.options.some(
-                (o) => o.kind === "flight" && o.flight?.departDate === r.departDate && o.flight.outbound === r.outbound && o.price === r.price,
-              );
-              return (
-                <li key={i} className="flex items-center gap-3 py-2.5">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {r.airlineLogo ? <img src={r.airlineLogo} alt="" className="h-7 w-7 rounded" /> : <span className="h-7 w-7 rounded bg-brand-soft" />}
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{r.airline}</div>
-                    <div className="text-sm text-muted">
-                      {r.outbound} · {r.stops === 0 ? "direct" : `${r.stops} stop`} · {fmtDuration(r.durationMins)}
+          <div className="wide">
+            <div>
+              {a.gridBusy && !trip.grid && <p className="muted">Checking {dates.length} days of flights from {trip.origins.length} airports…</p>}
+              {a.gridError && <p className="err">{a.gridError}</p>}
+              {trip.grid && (
+                <>
+                  <div className="gridwrap">
+                    <table className="g">
+                      <thead>
+                        <tr>
+                          <th className="ap" />
+                          {dates.map((d) => (
+                            <th key={d}>
+                              <b>{fmtShort(d, { weekday: "short" })}</b>
+                              {fmtShort(d, { day: "numeric", month: "short" })}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {origins.map((o) => (
+                          <tr key={o}>
+                            <th className="ap">
+                              {o}
+                              <small>{airportName(o)}</small>
+                            </th>
+                            {dates.map((d) => {
+                              const c = cell(trip, o, d);
+                              if (c?.price == null)
+                                return (
+                                  <td key={d}>
+                                    <span className="none">–</span>
+                                  </td>
+                                );
+                              const cls = c === best ? "best" : c.price === dayLow.get(d) ? "low" : "";
+                              const on = chosen?.origin === o && chosen?.date === d;
+                              return (
+                                <td key={d}>
+                                  <button className={cls} aria-pressed={on} onClick={() => setSel({ origin: o, date: d })} aria-label={`${airportName(o)}, ${fmtDay(d)}: ${fmtMoney(c.price, cur)}`}>
+                                    {fmtMoney(c.price, cur)}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="legend">
+                    <span>
+                      <i style={{ background: "var(--good)" }} />
+                      Cheapest overall
+                    </span>
+                    <span>
+                      <i style={{ background: "var(--accs)" }} />
+                      Cheapest that day
+                    </span>
+                    <span>– no flight found</span>
+                  </div>
+                  <p className="muted">
+                    Return for {trip.travellers === 2 ? "both of you" : trip.travellers}, back {trip.nights} nights later. Checked {checkedAt(trip.grid.at)}.{" "}
+                    <button className="btn ghost sm" style={{ padding: 0, minHeight: 0, color: "var(--acc)" }} disabled={a.gridBusy} onClick={a.refreshGrid}>
+                      {a.gridBusy ? "Checking…" : "Check again"}
+                    </button>
+                  </p>
+                  {trip.grid.demo && <p className="note">Sample prices: real fares switch on once the flight search key is added.</p>}
+                </>
+              )}
+            </div>
+            <div>
+              {chosen?.price != null && (
+                <>
+                  <h3 style={{ marginTop: 4 }}>
+                    {airportName(chosen.origin)} · {fmtDay(chosen.date)}
+                  </h3>
+                  <div className="card fl">
+                    <div>
+                      <b>{chosen.airline}</b>
+                      <br />
+                      <span className="muted">
+                        Out {fmtDay(chosen.date)}
+                        {chosen.outbound ? ` · ${chosen.outbound}` : ""}
+                        {chosen.stops ? ` · ${chosen.stops} stop${chosen.stops > 1 ? "s" : ""}` : " · direct"}
+                        <br />
+                        Back {fmtDay(addDays(chosen.date, trip.nights))}
+                      </span>
+                    </div>
+                    <div className="price" style={{ fontSize: 26 }}>{fmtMoney(chosen.price, cur)}</div>
+                    <div style={{ gridColumn: "1/3", display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button className="btn sm" onClick={() => a.go(trip.stays.length ? "combos" : "stays")}>
+                        {trip.stays.length ? "See trip totals" : "Add a stay"}
+                      </button>
+                      <a
+                        className="btn alt sm"
+                        target="_blank"
+                        rel="noreferrer"
+                        href={googleFlightsUrl({ from: chosen.origin, to: trip.destAirport, depart: chosen.date, ret: addDays(chosen.date, trip.nights), adults: trip.travellers, currency: cur })}
+                      >
+                        Google Flights ↗
+                      </a>
                     </div>
                   </div>
-                  <div className="font-bold">{fmtMoney(r.price, results.currency)}</div>
-                  <Button variant={saved ? "ghost" : "soft"} disabled={saved} onClick={() => save(r)}>
-                    {saved ? "Saved" : "Save"}
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-          {results.results[0] && (
-            <a href={results.results[0].link} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-brand">
-              See these on Google Flights ↗
-            </a>
-          )}
-        </Card>
+                </>
+              )}
+              <p style={{ marginTop: 16 }}>
+                <button className="btn alt sm" onClick={() => setEditing(true)}>Change dates or airports</button>
+              </p>
+            </div>
+          </div>
+        </>
       )}
-
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold">Saved flights</h2>
-        <Button variant="ghost" onClick={() => setManual((m) => !m)}>+ Add one I found</Button>
-      </div>
-      {manual && <ManualFlight {...a} onDone={() => setManual(false)} />}
-      <OptionList {...a} kind="flight" empty="Save flights from the search above, or add ones you found elsewhere." />
-    </div>
+    </>
   );
 }
 
-function ManualFlight(a: TripActions & { onDone: () => void }) {
-  const [f, setF] = useState({ title: "", price: "", link: "", depart: a.trip.startDate, notes: "" });
+function EditTrip(a: TripActions & { onDone: () => void }) {
+  const router = useRouter();
+  const { trip } = a;
+  const [f, setF] = useState({
+    name: trip.name,
+    destination: trip.destination,
+    destAirport: trip.destAirport,
+    centerDate: trip.centerDate,
+    flex: trip.flex,
+    nights: trip.nights,
+    travellers: trip.travellers,
+  });
+  const [origins, setOrigins] = useState(trip.origins);
+  const [error, setError] = useState("");
+  const num = (k: "flex" | "nights" | "travellers") => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: Number(e.target.value) });
+
+  function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!/^[A-Za-z]{3}$/.test(f.destAirport)) return setError("The airport needs its 3-letter code.");
+    const nextOrigins = ALL_HOME.filter((c) => origins.includes(c));
+    const searchChanged =
+      f.destAirport.toUpperCase() !== trip.destAirport ||
+      f.centerDate !== trip.centerDate ||
+      f.flex !== trip.flex ||
+      f.nights !== trip.nights ||
+      f.travellers !== trip.travellers ||
+      nextOrigins.join() !== trip.origins.join();
+    a.mutate((t) => {
+      Object.assign(t, { ...f, destAirport: f.destAirport.toUpperCase(), origins: nextOrigins });
+      // Different search: old prices no longer apply, so check again.
+      if (searchChanged) delete t.grid;
+    });
+    a.onDone();
+  }
+
+  async function remove() {
+    if (!confirm(`Delete ${trip.name}, its stays and shortlist? This can't be undone.`)) return;
+    await deleteTrip(trip.id);
+    router.push("/");
+  }
+
   return (
-    <Card>
-      <form
-        className="grid grid-cols-2 gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const p = parseFloat(f.price.replace(/[^0-9.]/g, ""));
-          a.addOption({
-            kind: "flight",
-            title: f.title || "Flight",
-            price: Number.isFinite(p) ? p : undefined,
-            link: f.link || undefined,
-            notes: f.notes || undefined,
-            flight: {
-              from: a.trip.origin,
-              to: a.trip.destAirport,
-              departDate: f.depart,
-              returnDate: addDays(f.depart, nightsBetween(a.trip.startDate, a.trip.endDate)),
-              airline: f.title,
-              outbound: "",
-              stops: 0,
-              durationMins: 0,
-            },
-          });
-          a.onDone();
-        }}
-      >
-        <Field className="col-span-2" label="Airline / description" required value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="BA 08:15 from Gatwick" />
-        <Field label={`Total price (${a.trip.currency})`} inputMode="decimal" required value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} />
-        <Field label="Leave" type="date" value={f.depart} onChange={(e) => setF({ ...f, depart: e.target.value })} />
-        <Field className="col-span-2" label="Link" type="url" value={f.link} onChange={(e) => setF({ ...f, link: e.target.value })} />
-        <div className="col-span-2 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={a.onDone}>Cancel</Button>
-          <Button type="submit">Save flight</Button>
+    <form className="card form" onSubmit={save} style={{ maxWidth: 640 }}>
+      <h3 style={{ margin: 0 }}>Trip details</h3>
+      <div className="row2">
+        <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <Field label="Fly into (code)" maxLength={3} value={f.destAirport} onChange={(e) => setF({ ...f, destAirport: e.target.value.toUpperCase() })} />
+      </div>
+      <Field label="Where (for photos and things to do)" value={f.destination} onChange={(e) => setF({ ...f, destination: e.target.value })} />
+      <div className="row2">
+        <Field label="Leave around" type="date" min={todayIso()} value={f.centerDate} onChange={(e) => setF({ ...f, centerDate: e.target.value })} />
+        <label className="f">
+          Flexible by
+          <select value={f.flex} onChange={num("flex")}>
+            <option value={2}>±2 days</option>
+            <option value={1}>±1 day</option>
+            <option value={0}>Exact date</option>
+          </select>
+        </label>
+      </div>
+      <div className="row2">
+        <Field label="Nights" type="number" min={1} max={30} value={f.nights} onChange={num("nights")} />
+        <Field label="Travellers" type="number" min={1} max={9} value={f.travellers} onChange={num("travellers")} />
+      </div>
+      <div className="chips">
+        {HOME_AIRPORTS.map((ap) => (
+          <button
+            type="button"
+            key={ap.code}
+            className="chip"
+            aria-pressed={origins.includes(ap.code)}
+            onClick={() => setOrigins((o) => (o.includes(ap.code) ? (o.length > 1 ? o.filter((c) => c !== ap.code) : o) : [...o, ap.code]))}
+          >
+            {ap.name}
+          </button>
+        ))}
+      </div>
+      {f.nights !== trip.nights && trip.stays.length > 0 && (
+        <p className="note" style={{ margin: 0 }}>Stay prices were entered for {trip.nights} nights. Update them on Stays after changing this.</p>
+      )}
+      {error && <p className="err">{error}</p>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "space-between" }}>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn" type="submit">Save</button>
+          <button className="btn alt" type="button" onClick={a.onDone}>Cancel</button>
         </div>
-      </form>
-    </Card>
+        <button className="btn ghost" type="button" onClick={remove} style={{ color: "var(--bad)" }}>Delete trip</button>
+      </div>
+    </form>
   );
 }

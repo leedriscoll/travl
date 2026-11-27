@@ -27,3 +27,11 @@ export function fmtDuration(mins: number): string {
   const m = mins % 60;
   return `${h}h${m ? ` ${m}m` : ""}`;
 }
+
+export function fmtShort(iso: string, opts: Intl.DateTimeFormatOptions): string {
+  return new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { ...opts, timeZone: "UTC" });
+}
+
+export function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}

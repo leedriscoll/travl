@@ -1,18 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { PlaceResult, PlacesResponse } from "@/lib/types";
+import type { PlacesResponse } from "@/lib/types";
+import { sceneFor } from "@/lib/scene";
 import type { TripActions } from "./TripView";
-import { OptionList } from "./TripView";
-import { Button, Card, Stars } from "./ui";
+import { Photo, Stars } from "./ui";
 
-type Cat = "activities" | "car";
+const ACT_SCENES = ["puy", "marsh", "sables", "chateau", "rochelle", "girona", "bordeaux"];
 
-function usePlaces(destination: string, category: Cat) {
+function usePlaces(destination: string, category: "activities" | "car") {
   const [data, setData] = useState<PlacesResponse | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
+    setData(null);
+    setError("");
     fetch(`/api/places?${new URLSearchParams({ destination, category })}`)
       .then(async (r) => {
         const body = await r.json();
@@ -27,87 +29,62 @@ function usePlaces(destination: string, category: Cat) {
   return { data, error };
 }
 
-export function ExploreTab(a: TripActions) {
-  const [cat, setCat] = useState<Cat>("activities");
-  const { data, error } = usePlaces(a.trip.destination, cat);
-  const kind = cat === "car" ? "car" : "activity";
-  const [showAll, setShowAll] = useState(false);
-
-  function save(p: PlaceResult) {
-    a.addOption({
-      kind,
-      title: p.name,
-      rating: p.rating,
-      ratingCount: p.ratingCount,
-      address: p.address,
-      link: p.website ?? p.mapsUrl,
-    });
-  }
-
-  const list = data?.results ?? [];
-  const shown = showAll ? list : list.slice(0, 8);
+export function ExploreTab({ trip }: TripActions) {
+  const where = trip.destination.replace(" · ", ", ");
+  const acts = usePlaces(where, "activities");
+  const carWhere = trip.destAirport ? `${trip.destAirport} airport` : where;
+  const cars = usePlaces(carWhere, "car");
+  const [more, setMore] = useState(false);
+  const list = acts.data?.results ?? [];
+  const shown = more ? list : list.slice(0, 8);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex gap-1 rounded-2xl border border-line bg-surface p-1">
-        {(["activities", "car"] as const).map((c) => (
-          <button
-            key={c}
-            onClick={() => {
-              setCat(c);
-              setShowAll(false);
-            }}
-            className={`flex-1 rounded-xl py-2 text-sm font-semibold ${cat === c ? "bg-brand text-brand-ink" : "text-muted"}`}
-          >
-            {c === "car" ? "Car hire" : "Things to do"}
-          </button>
-        ))}
-      </div>
-
-      <Card>
-        <h2 className="text-lg font-bold">
-          {cat === "car" ? `Best-rated car hire in ${a.trip.destination}` : `Top-rated in ${a.trip.destination}`}
-        </h2>
-        {data?.demo && (
-          <p className="mt-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">
-            Sample places: real ratings switch on once the Google Places key is added.
+    <div className="exg">
+      <div>
+        <h3 style={{ marginTop: 0 }}>Things to do</h3>
+        {(acts.data?.demo || cars.data?.demo) && <p className="note">Sample places: real ratings and photos switch on once the Google Places key is added.</p>}
+        {acts.error && <p className="err">{acts.error}</p>}
+        {!acts.data && !acts.error && <p className="muted">Loading…</p>}
+        <div className="acts">
+          {shown.map((p) => (
+            <a key={p.id} className="act-c" href={p.mapsUrl ?? p.website} target="_blank" rel="noreferrer">
+              <Photo kind={sceneFor(p.name, ACT_SCENES)} name={p.photo} w={500} />
+              <div className="in">
+                <b>{p.name}</b>
+                <span className="muted">
+                  {p.category ? `${p.category} · ` : ""}
+                  <Stars rating={p.rating} count={p.ratingCount} />
+                </span>
+              </div>
+            </a>
+          ))}
+        </div>
+        {list.length > 8 && !more && (
+          <p>
+            <button className="btn alt sm" onClick={() => setMore(true)}>Show {list.length - 8} more</button>
           </p>
         )}
-        {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
-        {!data && !error && <p className="mt-2 text-sm text-muted">Loading…</p>}
-        <ul className="mt-2 divide-y divide-line">
-          {shown.map((p) => {
-            const saved = a.trip.options.some((o) => o.kind === kind && o.title === p.name);
-            return (
-              <li key={p.id} className="flex items-center gap-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <a href={p.mapsUrl} target="_blank" rel="noreferrer" className="block truncate font-medium hover:text-brand">
-                    {p.name}
-                  </a>
-                  <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
-                    <Stars rating={p.rating} count={p.ratingCount} />
-                    {p.category && <span>· {p.category}</span>}
-                  </div>
-                </div>
-                <Button variant={saved ? "ghost" : "soft"} disabled={saved} onClick={() => save(p)}>
-                  {saved ? "Saved" : "Save"}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-        {list.length > 8 && !showAll && (
-          <Button variant="ghost" onClick={() => setShowAll(true)}>Show {list.length - 8} more</Button>
-        )}
-        <p className="mt-2 text-xs text-muted">Ranked by rating, weighted by how many people reviewed.</p>
-      </Card>
-
-      <h2 className="text-lg font-bold">{cat === "car" ? "Saved car hire" : "Saved activities"}</h2>
-      <OptionList
-        {...a}
-        kind={kind}
-        empty={cat === "car" ? "Save a company above, then add its quote with Edit." : "Save things you'd like to do; add prices with Edit."}
-      />
+        <p className="muted">Ranked by rating, weighted by how many people reviewed.</p>
+      </div>
+      <div>
+        <h3 style={{ marginTop: 0 }}>Car hire · {trip.destAirport ? `${trip.destAirport} airport` : trip.name}</h3>
+        {cars.error && <p className="err">{cars.error}</p>}
+        {!cars.data && !cars.error && <p className="muted">Loading…</p>}
+        {cars.data?.results.slice(0, 6).map((p) => (
+          <a key={p.id} className="ex" href={p.website ?? p.mapsUrl} target="_blank" rel="noreferrer">
+            <span className="ic">{p.name.charAt(0)}</span>
+            <span>
+              <b>{p.name}</b>
+              <br />
+              <span className="muted">
+                <Stars rating={p.rating} count={p.ratingCount} />
+              </span>
+            </span>
+            <span className="muted">↗</span>
+          </a>
+        ))}
+        <p className="muted">Best-rated desks nearby. Prices come from each company&apos;s own site.</p>
+      </div>
     </div>
   );
 }

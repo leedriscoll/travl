@@ -3,9 +3,9 @@
 import { useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useCurrentUser } from "@/lib/user";
-import { Button, Card, Field } from "./ui";
+import { Field, Photo } from "./ui";
 
-/** After the password, ask once per device who this is, so options show who added and liked them. */
+/** After the password, ask once per device who this is, so stays, shortlists and favourites show a name. */
 export function AuthGate({ children }: { children: ReactNode }) {
   const { user, setLocalName } = useCurrentUser();
   const [value, setValue] = useState("");
@@ -16,21 +16,36 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (user) return <>{children}</>;
 
   return (
-    <div className="mx-auto mt-10 max-w-sm">
-      <Card>
-        <h1 className="text-2xl font-bold">Who&apos;s this?</h1>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (value.trim()) setLocalName(value.trim());
-          }}
-          className="mt-4 flex flex-col gap-3"
-        >
-          <Field label="Your first name" required autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
-          <Button type="submit">Start planning</Button>
-          <p className="text-xs text-muted">Shown next to things you add or like.</p>
-        </form>
-      </Card>
+    <Welcome title="Who's this?" sub="Plan it together">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value.trim()) setLocalName(value.trim());
+        }}
+        className="form"
+      >
+        <Field label="Your first name" required autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
+        <button className="btn" type="submit">Start planning</button>
+        <p className="muted">Shown next to the stays you add and the trip you pick as your favourite.</p>
+      </form>
+    </Welcome>
+  );
+}
+
+/** Full-screen picture with a small white sheet: used for sign-in and the name step. */
+export function Welcome({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
+  return (
+    <div className="app" style={{ maxWidth: 480, margin: "0 auto" }}>
+      <div className="hero tall" style={{ borderRadius: 0 }}>
+        <Photo kind="faro" className="ph" />
+        <div className="hc">
+          <h1>{title}</h1>
+          <p>{sub}</p>
+        </div>
+      </div>
+      <div className="sheet" style={{ padding: "22px 18px", marginTop: -22, borderRadius: "22px 22px 0 0" }}>
+        {children}
+      </div>
     </div>
   );
 }

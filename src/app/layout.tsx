@@ -1,36 +1,30 @@
 import type { Metadata, Viewport } from "next";
-import Link from "next/link";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { AuthGate } from "@/components/AuthGate";
 
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800"], variable: "--font-jakarta" });
+
 export const metadata: Metadata = {
   title: "Travl",
-  description: "Plan trips together: compare flights, stays and things to do.",
+  description: "Plan trips together: the whole trip's cost, flights and stays side by side.",
   appleWebApp: { capable: true, title: "Travl", statusBarStyle: "default" },
   manifest: "/manifest.webmanifest",
+  icons: { icon: "/icon.svg", apple: "/icon.svg" },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0f6b6b",
+  viewportFit: "cover",
+  themeColor: "#ffffff",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en-GB">
-      <body className="min-h-dvh antialiased">
-        <header className="sticky top-0 z-20 border-b border-line bg-bg/90 backdrop-blur">
-          <div className="mx-auto flex h-14 max-w-4xl items-center justify-between px-4">
-            <Link href="/" className="text-xl font-extrabold tracking-tight text-brand">
-              travl<span className="text-ink">.</span>
-            </Link>
-            <span className="text-xs text-muted">Plan it together</span>
-          </div>
-        </header>
-        <main className="mx-auto max-w-4xl px-4 pb-28 pt-4">
-          <AuthGate>{children}</AuthGate>
-        </main>
+    <html lang="en-GB" className={jakarta.variable}>
+      <body>
+        <AuthGate>{children}</AuthGate>
       </body>
     </html>
   );

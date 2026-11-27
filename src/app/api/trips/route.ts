@@ -14,7 +14,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const trip = (await req.json()) as Trip;
-  if (!trip?.id || typeof trip.id !== "string" || !Array.isArray(trip.options)) {
+  if (!trip?.id || typeof trip.id !== "string" || !Array.isArray(trip.stays)) {
     return NextResponse.json({ error: "Not a trip." }, { status: 400 });
   }
   if (JSON.stringify(trip).length > 500_000) return NextResponse.json({ error: "Trip too large." }, { status: 413 });

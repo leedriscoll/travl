@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Card, Field } from "@/components/ui";
+import { Welcome } from "@/components/AuthGate";
+import { Field } from "@/components/ui";
 
 export default function Login() {
   const [password, setPassword] = useState("");
@@ -23,16 +24,13 @@ export default function Login() {
   }
 
   return (
-    <div className="mx-auto mt-10 max-w-sm">
-      <Card>
-        <h1 className="text-2xl font-bold">Welcome to Travl</h1>
-        <form onSubmit={submit} className="mt-4 flex flex-col gap-3">
-          <Field label="Password" type="password" required autoFocus value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-          {error && <p className="text-sm text-red-600">{error}</p>}
-          <Button type="submit" disabled={busy}>{busy ? "Checking…" : "Sign in"}</Button>
-          <p className="text-xs text-muted">You&apos;ll stay signed in on this device.</p>
-        </form>
-      </Card>
-    </div>
+    <Welcome title="travl." sub="Plan it together">
+      <form onSubmit={submit} className="form">
+        <Field label="Password" type="password" required autoFocus value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+        {error && <p className="err">{error}</p>}
+        <button className="btn" type="submit" disabled={busy}>{busy ? "Checking…" : "Sign in"}</button>
+        <p className="muted">You&apos;ll stay signed in on this device.</p>
+      </form>
+    </Welcome>
   );
 }

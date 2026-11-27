@@ -1,6 +1,7 @@
 "use client";
 
 import type { Trip } from "./types";
+import { normalizeTrip } from "./plan";
 
 /** Client side of trip storage. Trips live on the server so both of you see the same ones. */
 
@@ -20,8 +21,9 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export const listTrips = () => api<Trip[]>("/api/trips");
-export const getTrip = (id: string) => api<Trip | null>(`/api/trips/${encodeURIComponent(id)}`);
+export const listTrips = () => api<Trip[]>("/api/trips").then((l) => (l ?? []).map(normalizeTrip));
+export const getTrip = (id: string) =>
+  api<Trip | null>(`/api/trips/${encodeURIComponent(id)}`).then((t) => (t ? normalizeTrip(t) : null));
 
 export async function saveTrip(trip: Trip): Promise<void> {
   trip.updatedAt = new Date().toISOString();

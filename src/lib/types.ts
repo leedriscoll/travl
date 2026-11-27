@@ -1,86 +1,100 @@
-export type OptionKind = "flight" | "hotel" | "activity" | "car";
-
-export interface FlightDetails {
-  from: string;
-  to: string;
-  departDate: string;
-  returnDate?: string;
-  airline: string;
-  outbound: string; // e.g. "07:05 → 10:40"
-  inbound?: string;
-  stops: number;
-  durationMins: number;
+/** One flight price in the date × airport grid: a return trip for everyone, leaving on `date`. */
+export interface GridCell {
+  origin: string; // IATA, e.g. "BRS"
+  date: string; // yyyy-mm-dd, outbound
+  price: number | null;
+  airline?: string;
+  outbound?: string; // "07:10 → 10:05"
+  stops?: number;
 }
 
-export interface TripOption {
+export interface FlightGrid {
+  at: string; // ISO time the prices were checked
+  demo: boolean;
+  currency: string;
+  cells: GridCell[];
+}
+
+/** A holiday park, hotel or flat added by hand: a link plus a price for each arrival day it allows. */
+export interface Stay {
   id: string;
-  kind: OptionKind;
-  title: string;
-  /** Price in the trip currency. For hotels/cars this is the total for the stay. */
-  price?: number;
-  link?: string;
+  name: string;
+  url?: string;
+  image?: string;
   notes?: string;
-  rating?: number;
-  ratingCount?: number;
-  address?: string;
-  flight?: FlightDetails;
+  /** Total price for the trip's nights, by arrival date (yyyy-mm-dd). */
+  prices: Record<string, number>;
   addedBy?: string;
   addedAt: string;
-  /** Picked for the plan (at most one flight, hotel and car; any number of activities). */
-  chosen?: boolean;
-  /** Thumbs up from each person, by name/email. */
-  likes?: string[];
+}
+
+/** A flight + stay pair someone saved. key = `${date}|${origin}|${stayId}`. */
+export interface ShortlistItem {
+  key: string;
+  addedBy?: string;
+  addedAt: string;
 }
 
 export interface Trip {
   id: string;
   name: string;
-  destination: string; // city name, e.g. "Lisbon"
-  origin: string; // IATA, e.g. "LHR"
-  destAirport: string; // IATA, e.g. "LIS"
-  startDate: string; // yyyy-mm-dd
-  endDate: string;
+  destination: string; // place name, e.g. "Vendée, France"
+  destAirport: string; // IATA, e.g. "NTE"
+  /** The middle departure date; the grid looks `flex` days either side. */
+  centerDate: string;
+  flex: number; // 0..2
+  nights: number;
   travellers: number;
-  currency: string; // ISO, e.g. GBP
-  options: TripOption[];
-  /** Last flexible-date check, kept so both of you see it without spending searches again. */
-  lastFlex?: FlexResponse & { at: string; from: string; to: string };
+  currency: string;
+  origins: string[]; // home airports to search
+  grid?: FlightGrid;
+  stays: Stay[];
+  shortlist: ShortlistItem[];
+  /** Each person's favourite shortlist key, by first name. */
+  favourites: Record<string, string>;
+  /** The shortlist key picked to book. */
+  booked?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface FlightResult {
+  from: string;
   airline: string;
-  airlineLogo?: string;
   price: number;
   outbound: string;
   stops: number;
   durationMins: number;
   departDate: string;
   returnDate?: string;
-  link: string;
 }
 
 export interface FlightSearchResponse {
   demo: boolean;
   currency: string;
   results: FlightResult[];
-  insights?: { lowest?: number; level?: string; typicalRange?: [number, number] };
 }
 
-export interface FlexDay {
-  departDate: string;
-  returnDate?: string;
-  cheapest: number | null;
+export interface GridResponse {
+  demo: boolean;
+  currency: string;
+  cells: GridCell[];
+}
+
+export interface SurpriseResult {
+  city: string;
+  region: string;
+  iata: string;
+  price: number | null;
+  origin?: string;
   airline?: string;
 }
 
-export interface FlexResponse {
+export interface SurpriseResponse {
   demo: boolean;
   currency: string;
-  days: FlexDay[];
-  /** Cheapest price on the trip's own dates. */
-  basePrice: number | null;
+  date: string;
+  results: SurpriseResult[];
 }
 
 export interface PlaceResult {
@@ -92,6 +106,8 @@ export interface PlaceResult {
   mapsUrl?: string;
   website?: string;
   category?: string;
+  /** Google Places photo resource name, served through /api/photo. */
+  photo?: string;
 }
 
 export interface PlacesResponse {

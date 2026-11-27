@@ -30,7 +30,7 @@ async function google(destination: string, category: PlaceCategory): Promise<Pla
       "Content-Type": "application/json",
       "X-Goog-Api-Key": KEY!,
       "X-Goog-FieldMask":
-        "places.id,places.displayName,places.rating,places.userRatingCount,places.formattedAddress,places.googleMapsUri,places.websiteUri,places.primaryTypeDisplayName",
+        "places.id,places.displayName,places.rating,places.userRatingCount,places.formattedAddress,places.googleMapsUri,places.websiteUri,places.primaryTypeDisplayName,places.photos",
     },
     body: JSON.stringify(body),
     cache: "no-store",
@@ -47,6 +47,7 @@ async function google(destination: string, category: PlaceCategory): Promise<Pla
     mapsUrl: p.googleMapsUri,
     website: p.websiteUri,
     category: p.primaryTypeDisplayName?.text,
+    photo: p.photos?.[0]?.name,
   }));
   results.sort((a, b) => rankScore(b) - rankScore(a));
   return { demo: false, results };
@@ -85,4 +86,38 @@ function demo(destination: string, category: PlaceCategory): PlacesResponse {
         ];
   results.sort((a, b) => rankScore(b) - rankScore(a));
   return { demo: true, results };
+}
+
+/* ---------- Photos ---------- */
+
+export const PHOTO_NAME = /^places\/[A-Za-z0-9_-]+\/photos\/[A-Za-z0-9_-]+$/;
+export const photosAreLive = () => Boolean(KEY);
+
+/** The first Google photo of a place found by text, e.g. "Vendée, France". */
+export async function photoNameFor(query: string): Promise<string | null> {
+  if (!KEY) return null;
+  return cached(`pq:${query.toLowerCase()}`, async () => {
+    const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": KEY, "X-Goog-FieldMask": "places.photos" },
+      body: JSON.stringify({ textQuery: query, pageSize: 1 }),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`Places photo search failed (${res.status})`);
+    const data = await res.json();
+    return (data.places?.[0]?.photos?.[0]?.name as string | undefined) ?? null;
+  }, 30 * 24 * 3600 * 1000);
+}
+
+/** A short-lived public image URL for a photo name. Keeps the API key on the server. */
+export async function photoUrl(name: string, width: number): Promise<string | null> {
+  if (!KEY || !PHOTO_NAME.test(name)) return null;
+  return cached(`pu:${name}:${width}`, async () => {
+    const res = await fetch(
+      `https://places.googleapis.com/v1/${name}/media?maxWidthPx=${width}&skipHttpRedirect=true&key=${KEY}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) throw new Error(`Places photo failed (${res.status})`);
+    return ((await res.json()).photoUri as string | undefined) ?? null;
+  }, 24 * 3600 * 1000);
 }
