@@ -7,7 +7,7 @@ import type { Trip } from "../types";
  * - Supabase (hosted): SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY, table from supabase/schema.sql.
  * - Otherwise a JSON file in .data/ (local development only).
  */
-const SB_URL = process.env.SUPABASE_URL;
+const SB_URL = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SB_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const useSupabase = Boolean(SB_URL && SB_KEY);
 
@@ -28,6 +28,7 @@ async function sb(pathAndQuery: string, init: RequestInit = {}) {
 
 const FILE = path.join(process.cwd(), ".data", "trips.json");
 async function fileRead(): Promise<Record<string, Trip>> {
+  if (process.env.VERCEL) throw new Error("Trip storage isn't set up yet: connect Supabase in Vercel and run supabase/schema.sql.");
   try {
     return JSON.parse(await fs.readFile(FILE, "utf8"));
   } catch {
