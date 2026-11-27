@@ -1,0 +1,9 @@
+{
+  "name": "Travl",
+  "short_name": "Travl",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f3ee",
+  "theme_color": "#0f6b6b",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

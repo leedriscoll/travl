@@ -1,36 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Travl
 
-## Getting Started
+A shared trip planner for two. Each trip collects flight, stay, activity and car hire options,
+pairs flights with stays to show the cheapest combinations, and checks fares 3 days either side
+of your dates so you can see when flying a day earlier is cheaper.
 
-First, run the development server:
+## Run it locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # all keys optional
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+With no keys it runs on sample flight prices and sample places, with no password, and keeps trips in `.data/trips.json`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Keys
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Variable | What it switches on | Where |
+|---|---|---|
+| `SERPAPI_KEY` | Live Google Flights prices | serpapi.com, free plan 250 searches/month. A "± 3 days" check uses 7. |
+| `GOOGLE_PLACES_KEY` | Real top-rated activities and car hire | Google Cloud, enable "Places API (New)". About 1,000 rated lookups/month free; needs billing set up. |
+| `TRAVL_PASSWORD` | The shared password for both of you. Every page and search is locked behind it. | You choose it. Changing it signs every device out. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Trip storage when hosted | supabase.com free plan. Run `supabase/schema.sql`. Server-side only, never exposed to the browser. |
 
-## Learn More
+Searches are cached on the server for 6 hours (places for 7 days) to save quota.
 
-To learn more about Next.js, take a look at the following resources:
+## Deploy
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Push to GitHub, import into Vercel, add the variables above.

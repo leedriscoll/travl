@@ -1,26 +1,59 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --bg: #f6f3ee;
+  --surface: #ffffff;
+  --ink: #1d2a2f;
+  --muted: #5f6d72;
+  --line: #e4ded4;
+  --brand: #0f6b6b;
+  --brand-ink: #ffffff;
+  --brand-soft: #e1f0ee;
+  --good: #1f7a3f;
+  --good-soft: #e3f4e8;
+  --warn-soft: #fdf1dc;
+  --warn: #8a5a00;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --bg: #111719;
+    --surface: #1a2326;
+    --ink: #e7eeef;
+    --muted: #9fb0b4;
+    --line: #2a373b;
+    --brand: #4fb8b0;
+    --brand-ink: #0b1213;
+    --brand-soft: #173533;
+    --good: #6fd18f;
+    --good-soft: #17301f;
+    --warn-soft: #3a2d12;
+    --warn: #f0c46c;
   }
 }
 
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, select, textarea {
+  font-size: 16px; /* stops iOS zooming on focus */
 }
