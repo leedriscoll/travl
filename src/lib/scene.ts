@@ -230,7 +230,7 @@ export function scene(full: string): string {
       break;
   }
   const svg = `<svg viewBox="0 0 400 250" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${o}</svg>`;
-  cache.set(kind, svg);
+  cache.set(full, svg);
   return svg;
 }
 

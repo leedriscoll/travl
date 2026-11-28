@@ -2,7 +2,7 @@ import { ALL_HOME } from "../airports";
 import type { Destination, RouteFrom } from "../types";
 import { airport, countryName, shortName } from "./airport-db";
 import { cached } from "./cache";
-import { kvGet, kvSet } from "./kv";
+import { kvClaim, kvGet, kvRelease, kvSet } from "./kv";
 
 /**
  * The weekly route list: every destination each home airport flies to directly, with the cheapest
@@ -46,8 +46,34 @@ export async function getRoutes(): Promise<RouteData> {
   const usable = stored && stored.demo === !live ? stored : null;
   const due = ALL_HOME.filter((o) => stale(usable?.byOrigin[o]?.at));
   if (!due.length) return usable!;
-  refreshing ??= refresh(usable, due).finally(() => (refreshing = null));
+  refreshing ??= leasedRefresh(usable).finally(() => (refreshing = null));
   return refreshing;
+}
+
+const LEASE = "routes:refreshing";
+
+/**
+ * Only one server instance refreshes at a time. Others reuse the stored list, or, if there's none
+ * yet, wait briefly for the instance doing the refresh.
+ */
+async function leasedRefresh(prev: RouteData | null): Promise<RouteData> {
+  for (let tries = 0; ; tries++) {
+    if (await kvClaim(LEASE, 90_000)) break;
+    if (prev) return prev;
+    if (tries >= 10) throw new Error("The route list is being fetched. Try again in a moment.");
+    await new Promise((r) => setTimeout(r, 3000));
+    const now = (await kvGet<RouteData>(STORE_KEY))?.value;
+    if (now && now.demo === !KEY) prev = now;
+  }
+  try {
+    // Re-check now we hold the lease: another instance may have just finished.
+    const latest = (await kvGet<RouteData>(STORE_KEY))?.value;
+    const base = latest && latest.demo === !KEY ? latest : prev;
+    const due = ALL_HOME.filter((o) => stale(base?.byOrigin[o]?.at));
+    return due.length ? await refresh(base, due) : base!;
+  } finally {
+    await kvRelease(LEASE);
+  }
 }
 
 async function refresh(prev: RouteData | null, due: string[]): Promise<RouteData> {

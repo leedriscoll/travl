@@ -58,7 +58,8 @@ export async function kvGet<T>(key: string): Promise<Stored<T> | null> {
       kvDurable = false;
       return mem ?? null;
     }
-    return ((await fileAll())[key] as Stored<T> | undefined) ?? mem ?? null;
+    const file = (await fileAll())[key] as Stored<T> | undefined;
+    return file && (!mem || file.at >= mem.at) ? file : (mem ?? null);
   } catch (e) {
     console.warn(`kv read failed for ${key}: ${(e as Error).message}`);
     kvDurable = false;
@@ -91,4 +92,49 @@ export async function kvSet<T>(key: string, value: T): Promise<void> {
     console.warn(`kv write failed for ${key}: ${(e as Error).message}`);
     kvDurable = false;
   }
+}
+
+const leases = new Map<string, number>();
+
+/**
+ * Try to take a short lease on `key`, so only one server instance does a job (like the paid route
+ * refresh) at a time. Atomic in Supabase: an expired lease is cleared, then an insert that ignores
+ * duplicates either creates the row (we hold it) or returns nothing (someone else does).
+ */
+export async function kvClaim(key: string, ttlMs: number): Promise<boolean> {
+  const now = Date.now();
+  if ((leases.get(key) ?? 0) > now) return false;
+  leases.set(key, now + ttlMs);
+  if (!useSupabase) return true;
+  try {
+    const cutoff = new Date(now - ttlMs).toISOString();
+    await sb(`kv?key=eq.${encodeURIComponent(key)}&updated_at=lt.${encodeURIComponent(cutoff)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    const res = await fetch(`${SB_URL}/rest/v1/kv?on_conflict=key`, {
+      method: "POST",
+      headers: {
+        apikey: SB_KEY!,
+        Authorization: `Bearer ${SB_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "resolution=ignore-duplicates,return=representation",
+      },
+      body: JSON.stringify({ key, value: { at: new Date(now).toISOString() }, updated_at: new Date(now).toISOString() }),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`Storage error (${res.status})`);
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0;
+  } catch (e) {
+    // No kv table yet: fall back to this instance's own lease.
+    console.warn(`kv lease failed for ${key}: ${(e as Error).message}`);
+    return true;
+  }
+}
+
+/** Give a lease back early, once the job is done. */
+export async function kvRelease(key: string): Promise<void> {
+  leases.delete(key);
+  if (!useSupabase) return;
+  try {
+    await sb(`kv?key=eq.${encodeURIComponent(key)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+  } catch {}
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Field, Icon, Photo, Shell } from "@/components/ui";
 import { useCurrentUser } from "@/lib/user";
 import { newId, saveTrip } from "@/lib/store";
@@ -50,7 +50,17 @@ export default function NewTrip() {
       .then((b) => b && setRoutes(b))
       .catch(() => {});
   }, []);
-  const known = useMemo(() => new Map((routes?.destinations ?? []).map((d) => [label(d).toLowerCase(), d])), [routes]);
+  // Destinations served directly from the selected home airports only.
+  const known = useMemo(() => {
+    const m = new Map<string, Destination>();
+    for (const d of routes?.destinations ?? []) {
+      const from = d.from.filter((r) => origins.includes(r.origin));
+      if (from.length) m.set(label(d).toLowerCase(), { ...d, from });
+    }
+    return m;
+  }, [routes, origins]);
+  const lookup = useRef(0); // id of the latest nearby lookup; older answers are ignored
+  const codeTouched = useRef(false); // the airport code was typed or picked by hand
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const v = e.target.value;
@@ -60,32 +70,37 @@ export default function NewTrip() {
     const v = e.target.value;
     const hit = known.get(v.toLowerCase());
     setNearby(null);
+    codeTouched.current = false;
+    lookup.current++;
+    setLooking(false);
     setF((old) => ({ ...old, destination: v, destAirport: hit ? hit.iata : old.destAirport }));
   };
 
   // Any place (a town, region, holiday park): find the airports near it that home airports fly to.
   async function findAirports(q = f.destination) {
     if (q.trim().length < 2 || known.has(q.toLowerCase())) return;
+    const id = ++lookup.current;
     setLooking(true);
     setError("");
     try {
       const res = await fetch(`/api/nearby?${new URLSearchParams({ q, origins: origins.join(",") })}`);
       const body = await res.json();
+      if (id !== lookup.current) return;
       if (!res.ok) throw new Error(body.error);
       setNearby(body);
       const first = (body as NearbyResponse).airports[0];
-      if (first?.from.length) setF((old) => (old.destination === q ? { ...old, destAirport: first.iata } : old));
+      if (first?.from.length && !codeTouched.current) setF((old) => (old.destination === q ? { ...old, destAirport: first.iata } : old));
     } catch (err) {
-      setError((err as Error).message);
+      if (id === lookup.current) setError((err as Error).message);
     }
-    setLooking(false);
+    if (id === lookup.current) setLooking(false);
   }
   useEffect(() => {
     if (mode !== "know" || f.destination.trim().length < 3 || known.has(f.destination.toLowerCase())) return;
     const t = setTimeout(() => findAirports(f.destination), 900);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [f.destination, mode]);
+  }, [f.destination, mode, origins, known]);
   const toggle = (code: string) =>
     setOrigins((o) => (o.includes(code) ? (o.length > 1 ? o.filter((c) => c !== code) : o) : [...o, code]));
 
@@ -244,6 +259,7 @@ export default function NewTrip() {
               })}
             </div>
             {!list.length && <p className="muted">No direct routes found for those airports.</p>}
+            {error && <p className="err">{error}</p>}
             <p style={{ marginTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
               {shown < list.length && (
                 <button className="btn" onClick={() => setShown((n) => n + PAGE * 2)}>
@@ -282,7 +298,10 @@ export default function NewTrip() {
                     maxLength={3}
                     autoCapitalize="characters"
                     value={f.destAirport}
-                    onChange={(e) => setF({ ...f, destAirport: e.target.value.toUpperCase() })}
+                    onChange={(e) => {
+                      codeTouched.current = true;
+                      setF({ ...f, destAirport: e.target.value.toUpperCase() });
+                    }}
                   />
                   <datalist id="dest-list">
                     {routes?.destinations.map((d) => <option key={d.iata} value={label(d)} />)}
@@ -313,7 +332,10 @@ export default function NewTrip() {
                             key={a.iata}
                             className="chip"
                             aria-pressed={f.destAirport === a.iata}
-                            onClick={() => setF({ ...f, destAirport: a.iata })}
+                            onClick={() => {
+                              codeTouched.current = true;
+                              setF({ ...f, destAirport: a.iata });
+                            }}
                             title={a.name}
                           >
                             {a.name} {a.iata} · {a.km} km{a.from.length ? ` · ${fromList(a.from)}` : ""}
