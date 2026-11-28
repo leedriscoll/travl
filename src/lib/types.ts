@@ -81,22 +81,6 @@ export interface GridResponse {
   cells: GridCell[];
 }
 
-export interface SurpriseResult {
-  city: string;
-  region: string;
-  iata: string;
-  price: number | null;
-  origin?: string;
-  airline?: string;
-}
-
-export interface SurpriseResponse {
-  demo: boolean;
-  currency: string;
-  date: string;
-  results: SurpriseResult[];
-}
-
 export interface PlaceResult {
   id: string;
   name: string;
@@ -113,4 +97,54 @@ export interface PlaceResult {
 export interface PlacesResponse {
   demo: boolean;
   results: PlaceResult[];
+}
+
+/** One home airport's direct flight to a destination, from the weekly route list. */
+export interface RouteFrom {
+  origin: string; // home airport IATA
+  /** Cheapest return per person seen in the next six months, or null if not priced. */
+  price: number | null;
+  airline?: string;
+  /** The dates of that cheapest week. */
+  start?: string;
+  end?: string;
+}
+
+/** A destination airport that at least one home airport flies to directly. */
+export interface Destination {
+  iata: string;
+  city: string;
+  country: string;
+  lat?: number;
+  lon?: number;
+  thumbnail?: string;
+  from: RouteFrom[];
+}
+
+export interface DestinationsResponse {
+  demo: boolean;
+  currency: string;
+  /** When the route list was last fetched (refreshed at most weekly). */
+  checkedAt: string;
+  /** False when the list couldn't be saved (e.g. the kv table is missing), so it refreshes more often. */
+  durable: boolean;
+  destinations: Destination[];
+  /** Prices for exact dates, when asked for: total for everyone, by destination IATA. */
+  exact?: { date: string; nights: number; adults: number; prices: Record<string, { price: number; airline?: string }> };
+}
+
+export interface NearbyAirport {
+  iata: string;
+  name: string;
+  city: string;
+  country: string;
+  km: number;
+  /** Home airports with direct flights there (empty if none in the route list). */
+  from: RouteFrom[];
+}
+
+export interface NearbyResponse {
+  demo: boolean;
+  place: { name: string; lat: number; lon: number } | null;
+  airports: NearbyAirport[];
 }

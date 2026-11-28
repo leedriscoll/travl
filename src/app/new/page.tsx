@@ -2,13 +2,22 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Field, Icon, Photo, Shell } from "@/components/ui";
 import { useCurrentUser } from "@/lib/user";
 import { newId, saveTrip } from "@/lib/store";
 import { addDays, fmtDay, fmtMoney, todayIso } from "@/lib/dates";
-import { ALL_HOME, DEST_SUGGESTIONS, HOME_AIRPORTS, SURPRISE_PLACES, airportName } from "@/lib/airports";
-import type { SurpriseResponse, Trip } from "@/lib/types";
+import { ALL_HOME, HOME_AIRPORTS, airportName } from "@/lib/airports";
+import { destinationScene } from "@/lib/scene";
+import type { Destination, DestinationsResponse, NearbyResponse, RouteFrom, Trip } from "@/lib/types";
+
+const PAGE = 24;
+const label = (d: { city: string; country: string }) => (d.country ? `${d.city}, ${d.country}` : d.city);
+const fromList = (from: RouteFrom[]) => {
+  const names = from.map((f) => airportName(f.origin));
+  return names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
+};
+const cheapest = (d: Destination) => Math.min(...d.from.map((f) => f.price ?? Infinity));
 
 type Mode = "know" | "surprise";
 
@@ -27,7 +36,21 @@ export default function NewTrip() {
   const [origins, setOrigins] = useState<string[]>(ALL_HOME);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [surprise, setSurprise] = useState<SurpriseResponse | null>(null);
+  const [routes, setRoutes] = useState<DestinationsResponse | null>(null);
+  const [surprise, setSurprise] = useState<DestinationsResponse | null>(null);
+  const [country, setCountry] = useState("");
+  const [shown, setShown] = useState(PAGE);
+  const [nearby, setNearby] = useState<NearbyResponse | null>(null);
+  const [looking, setLooking] = useState(false);
+
+  // The weekly route list: what the home airports fly to. Cached on the server, so this is free.
+  useEffect(() => {
+    fetch("/api/surprise")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => b && setRoutes(b))
+      .catch(() => {});
+  }, []);
+  const known = useMemo(() => new Map((routes?.destinations ?? []).map((d) => [label(d).toLowerCase(), d])), [routes]);
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const v = e.target.value;
@@ -35,9 +58,34 @@ export default function NewTrip() {
   };
   const onDestination = (e: React.ChangeEvent<HTMLInputElement>) => {
     const v = e.target.value;
-    const hit = DEST_SUGGESTIONS.find((d) => d.label.toLowerCase() === v.toLowerCase());
+    const hit = known.get(v.toLowerCase());
+    setNearby(null);
     setF((old) => ({ ...old, destination: v, destAirport: hit ? hit.iata : old.destAirport }));
   };
+
+  // Any place (a town, region, holiday park): find the airports near it that home airports fly to.
+  async function findAirports(q = f.destination) {
+    if (q.trim().length < 2 || known.has(q.toLowerCase())) return;
+    setLooking(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/nearby?${new URLSearchParams({ q, origins: origins.join(",") })}`);
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      setNearby(body);
+      const first = (body as NearbyResponse).airports[0];
+      if (first?.from.length) setF((old) => (old.destination === q ? { ...old, destAirport: first.iata } : old));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    setLooking(false);
+  }
+  useEffect(() => {
+    if (mode !== "know" || f.destination.trim().length < 3 || known.has(f.destination.toLowerCase())) return;
+    const t = setTimeout(() => findAirports(f.destination), 900);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [f.destination, mode]);
   const toggle = (code: string) =>
     setOrigins((o) => (o.includes(code) ? (o.length > 1 ? o.filter((c) => c !== code) : o) : [...o, code]));
 
@@ -75,25 +123,43 @@ export default function NewTrip() {
     setError("");
     if (f.centerDate < todayIso()) return setError("Pick a date from today on.");
     if (mode === "know") {
-      if (!/^[A-Za-z]{3}$/.test(f.destAirport)) return setError("Add the 3-letter code of the airport you'd fly into, like NTE for Nantes.");
+      if (!/^[A-Za-z]{3}$/.test(f.destAirport)) return setError("Pick an airport above, or add the 3-letter code of the airport you'd fly into, like NTE for Nantes.");
       return create(f.destination || f.destAirport.toUpperCase(), f.destAirport);
     }
+    return loadSurprise(false);
+  }
+
+  /** Everywhere the chosen airports fly to. `exact` also prices the trip's dates (one search). */
+  async function loadSurprise(exact: boolean) {
     setBusy(true);
-    setSurprise(null);
+    setError("");
     try {
-      const res = await fetch(
-        `/api/surprise?${new URLSearchParams({ date: f.centerDate, nights: String(f.nights), adults: String(f.travellers), origins: origins.join(",") })}`,
-      );
+      const q = new URLSearchParams({ origins: origins.join(",") });
+      if (exact) Object.entries({ exact: "1", date: f.centerDate, nights: String(f.nights), adults: String(f.travellers) }).forEach(([k, v]) => q.set(k, v));
+      const res = await fetch(`/api/surprise?${q}`);
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
       setSurprise(body);
+      if (!exact) {
+        setShown(PAGE);
+        setCountry("");
+      }
     } catch (err) {
       setError((err as Error).message);
     }
     setBusy(false);
   }
 
-  const cheapest = surprise?.results.find((r) => r.price != null)?.price;
+  const exact = surprise?.exact;
+  const priceOf = (d: Destination) => (exact ? (exact.prices[d.iata]?.price ?? Infinity) : cheapest(d) * f.travellers);
+  const countries = useMemo(() => [...new Set((surprise?.destinations ?? []).map((d) => d.country).filter(Boolean))].sort(), [surprise]);
+  const list = useMemo(() => {
+    const all = (surprise?.destinations ?? []).filter((d) => !country || d.country === country);
+    return exact ? [...all].sort((a, b) => priceOf(a) - priceOf(b)) : all;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [surprise, country, exact]);
+  const lowest = list.length ? priceOf(list[0]) : Infinity;
+  const checked = surprise?.checkedAt ? fmtDay(surprise.checkedAt.slice(0, 10)) : "";
 
   return (
     <Shell
@@ -131,31 +197,59 @@ export default function NewTrip() {
         {surprise ? (
           <>
             <p className="muted" style={{ margin: "0 0 12px" }}>
-              Cheapest return for {f.travellers === 2 ? "both of you" : `all ${f.travellers}`}, leaving {fmtDay(f.centerDate)}. Tap a place to start
-              that trip; the next screen checks {f.flex ? `${f.flex} day${f.flex > 1 ? "s" : ""} either side` : "your date"}.
+              {list.length} places {origins.length === ALL_HOME.length ? "your airports" : "these airports"} fly to directly.{" "}
+              {exact
+                ? `Prices are returns for ${f.travellers === 2 ? "both of you" : `all ${f.travellers}`}, leaving ${fmtDay(exact.date)}.`
+                : `"From" prices are the cheapest week in the next six months, for ${f.travellers === 2 ? "both of you" : `all ${f.travellers}`}; routes checked ${checked}, refreshed weekly.`}{" "}
+              Tap a place to start that trip; the next screen checks your dates
+              {f.flex ? ` ±${f.flex} day${f.flex > 1 ? "s" : ""}` : ""}.
             </p>
-            {surprise.demo && <p className="note">Sample prices: real fares switch on once the flight search key is added.</p>}
+            {surprise.demo && <p className="note">Sample routes and prices: real ones switch on once the flight search key is added.</p>}
+            {!surprise.durable && !surprise.demo && (
+              <p className="note">The route list couldn&apos;t be saved, so it may refresh more than weekly. Run supabase/schema.sql in Supabase to fix this.</p>
+            )}
+            <div className="chips" style={{ marginBottom: 12, alignItems: "center" }}>
+              <label className="f" style={{ margin: 0 }}>
+                <select value={country} onChange={(e) => (setCountry(e.target.value), setShown(PAGE))} aria-label="Country">
+                  <option value="">All countries</option>
+                  {countries.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              {!exact && (
+                <button className="chip" disabled={busy} onClick={() => loadSurprise(true)}>
+                  {busy ? "Pricing…" : `Price ${fmtDay(f.centerDate)} exactly`}
+                </button>
+              )}
+            </div>
             <div className="dgrid">
-              {surprise.results.map((r) => {
-                const scene = SURPRISE_PLACES.find((p) => p.iata === r.iata)?.scene ?? "generic";
+              {list.slice(0, shown).map((d) => {
+                const price = priceOf(d);
+                const has = Number.isFinite(price);
                 return (
-                  <button key={r.iata} className="dtile" disabled={busy || r.price == null} onClick={() => create(`${r.region} · ${r.city}`, r.iata)}>
-                    <Photo kind={scene} q={`${r.region}, ${r.city}`} w={600} />
-                    <span className={`pp ${r.price != null && r.price === cheapest ? "g" : ""}`}>
-                      {r.price != null ? fmtMoney(r.price, surprise.currency) : "No flights"}
+                  <button key={d.iata} className="dtile" disabled={busy} onClick={() => create(label(d), d.iata)}>
+                    <Photo kind={destinationScene(label(d), d.iata)} src={d.thumbnail} w={600} />
+                    <span className={`pp ${has && price === lowest ? "g" : ""}`}>
+                      {has ? `${exact ? "" : "from "}${fmtMoney(price, surprise.currency)}` : exact ? "Not that day" : "Direct"}
                     </span>
                     <span className="t">
-                      <b>{r.city}</b>
+                      <b>{d.city}</b>
                       <span>
-                        {r.region}
-                        {r.origin ? ` · from ${airportName(r.origin)}` : ""}
+                        {d.country} · from {fromList(d.from)}
                       </span>
                     </span>
                   </button>
                 );
               })}
             </div>
-            <p style={{ marginTop: 16 }}>
+            {!list.length && <p className="muted">No direct routes found for those airports.</p>}
+            <p style={{ marginTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {shown < list.length && (
+                <button className="btn" onClick={() => setShown((n) => n + PAGE * 2)}>
+                  Show more ({list.length - shown})
+                </button>
+              )}
               <button className="btn alt" onClick={() => setSurprise(null)}>Change dates</button>
             </p>
           </>
@@ -168,13 +262,20 @@ export default function NewTrip() {
               </button>
               <button type="button" aria-pressed={mode === "surprise"} onClick={() => setMode("surprise")}>
                 <b>Surprise me</b>
-                <span>Cheapest places for our dates</span>
+                <span>Everywhere we fly direct, cheapest first</span>
               </button>
             </div>
             <form className="form start" onSubmit={submit}>
               {mode === "know" && (
                 <div className="row2" style={{ gridTemplateColumns: "minmax(0,2fr) minmax(0,1fr)" }}>
-                  <Field label="Where to" list="dest-list" placeholder="Vendée, France" value={f.destination} onChange={onDestination} />
+                  <Field
+                    label="Where to (any town, region or park)"
+                    list="dest-list"
+                    placeholder="Le Pin Parasol, Vendée"
+                    value={f.destination}
+                    onChange={onDestination}
+                    onBlur={() => findAirports()}
+                  />
                   <Field
                     label="Fly into (code)"
                     placeholder="NTE"
@@ -184,10 +285,43 @@ export default function NewTrip() {
                     onChange={(e) => setF({ ...f, destAirport: e.target.value.toUpperCase() })}
                   />
                   <datalist id="dest-list">
-                    {DEST_SUGGESTIONS.map((d) => (
-                      <option key={d.label} value={d.label} />
-                    ))}
+                    {routes?.destinations.map((d) => <option key={d.iata} value={label(d)} />)}
                   </datalist>
+                </div>
+              )}
+              {mode === "know" && (looking || nearby || known.get(f.destination.toLowerCase())) && (
+                <div>
+                  {looking && <p className="muted" style={{ margin: 0 }}>Finding airports nearby…</p>}
+                  {!looking && known.get(f.destination.toLowerCase()) && (
+                    <p className="muted" style={{ margin: 0 }}>
+                      Direct from {fromList(known.get(f.destination.toLowerCase())!.from)}.
+                    </p>
+                  )}
+                  {!looking && nearby && (
+                    <>
+                      <div className="muted" style={{ fontWeight: 600, fontSize: 12, marginBottom: 6 }}>
+                        {nearby.place
+                          ? nearby.airports.some((a) => a.from.length)
+                            ? "Airports nearby that you fly to"
+                            : "No direct flights to airports nearby; the closest are"
+                          : "Couldn't find that place. Try adding the town or region, or type the airport code."}
+                      </div>
+                      <div className="chips">
+                        {nearby.airports.map((a) => (
+                          <button
+                            type="button"
+                            key={a.iata}
+                            className="chip"
+                            aria-pressed={f.destAirport === a.iata}
+                            onClick={() => setF({ ...f, destAirport: a.iata })}
+                            title={a.name}
+                          >
+                            {a.name} {a.iata} · {a.km} km{a.from.length ? ` · ${fromList(a.from)}` : ""}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
               <div className="row2">
@@ -217,11 +351,12 @@ export default function NewTrip() {
               </div>
               {error && <p className="err">{error}</p>}
               <button className="btn" type="submit" disabled={busy} style={{ justifySelf: "start" }}>
-                {busy ? "Looking…" : mode === "know" ? "Find flights" : "Show me cheap places"}
+                {busy ? "Looking…" : mode === "know" ? "Find flights" : "Show me everywhere"}
               </button>
               {mode === "surprise" && (
                 <p className="muted" style={{ margin: 0 }}>
-                  Checks {SURPRISE_PLACES.length} holiday spots with parks nearby: {SURPRISE_PLACES.map((p) => p.region).join(", ")}.
+                  Shows everywhere your airports fly to directly
+                  {routes ? ` (${routes.destinations.length} places)` : ""}, cheapest first. The route list refreshes once a week.
                 </p>
               )}
             </form>

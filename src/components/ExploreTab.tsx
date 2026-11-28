@@ -6,7 +6,7 @@ import { sceneFor } from "@/lib/scene";
 import type { TripActions } from "./TripView";
 import { Photo, Stars } from "./ui";
 
-const ACT_SCENES = ["puy", "marsh", "sables", "chateau", "rochelle", "girona", "bordeaux"];
+const ACT_SCENES = ["puy", "marsh", "sables", "chateau", "rochelle", "girona", "bordeaux", "city", "harbour", "tuscany", "lake", "cliffs", "canal"];
 
 function usePlaces(destination: string, category: "activities" | "car") {
   const [data, setData] = useState<PlacesResponse | null>(null);
