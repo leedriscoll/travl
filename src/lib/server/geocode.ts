@@ -12,10 +12,19 @@ export interface GeoPlace {
  * Where a place is: a town, region, holiday park or address. Uses Google Places when its key is set
  * (best for named parks and hotels), otherwise OpenStreetMap's free Nominatim. Cached for 30 days.
  */
+const pending = new Map<string, Promise<GeoPlace | null>>();
+
 export async function geocode(query: string): Promise<GeoPlace | null> {
   const q = query.trim().slice(0, 120);
   if (!q) return null;
-  return cached(`geo:${q.toLowerCase()}`, () => (GOOGLE ? google(q) : nominatim(q)), 30 * 24 * 3600 * 1000);
+  const key = `geo:${q.toLowerCase()}`;
+  // Share one provider call between requests for the same place that arrive together.
+  let p = pending.get(key);
+  if (!p) {
+    p = cached(key, () => (GOOGLE ? google(q) : nominatim(q)), 30 * 24 * 3600 * 1000).finally(() => pending.delete(key));
+    pending.set(key, p);
+  }
+  return p;
 }
 
 async function google(q: string): Promise<GeoPlace | null> {

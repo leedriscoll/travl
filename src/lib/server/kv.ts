@@ -49,10 +49,12 @@ export async function kvGet<T>(key: string): Promise<Stored<T> | null> {
   try {
     if (useSupabase) {
       const rows: { value: T; updated_at: string }[] = await sb(`kv?select=value,updated_at&key=eq.${encodeURIComponent(key)}`);
-      kvDurable = true;
       const row = rows[0] ? { value: rows[0].value, at: rows[0].updated_at } : null;
       // Prefer whichever copy is newer, in case a write to the table failed earlier.
-      return row && (!mem || row.at >= mem.at) ? row : (mem ?? null);
+      // Durable only if what we return is the stored copy, not a memory-only one.
+      const useRow = Boolean(row && (!mem || row.at >= mem.at));
+      kvDurable = useRow || !mem;
+      return useRow ? row : (mem ?? null);
     }
     if (process.env.VERCEL) {
       kvDurable = false;
@@ -95,46 +97,63 @@ export async function kvSet<T>(key: string, value: T): Promise<void> {
 }
 
 const leases = new Map<string, number>();
+const owner = Math.random().toString(36).slice(2) + Date.now().toString(36); // this server instance
+
+// PostgREST answers like this when the kv table hasn't been created yet.
+const missingTable = (status: number, body: string) => status === 404 || /PGRST205|42P01|does not exist/i.test(body);
 
 /**
  * Try to take a short lease on `key`, so only one server instance does a job (like the paid route
  * refresh) at a time. Atomic in Supabase: an expired lease is cleared, then an insert that ignores
  * duplicates either creates the row (we hold it) or returns nothing (someone else does).
+ * Without the kv table it falls back to a lease within this instance; on any other storage error
+ * it says no, so the caller reuses what it has rather than risk a second paid refresh.
  */
 export async function kvClaim(key: string, ttlMs: number): Promise<boolean> {
   const now = Date.now();
   if ((leases.get(key) ?? 0) > now) return false;
-  leases.set(key, now + ttlMs);
-  if (!useSupabase) return true;
+  if (!useSupabase) {
+    leases.set(key, now + ttlMs);
+    return true;
+  }
+  const headers = { apikey: SB_KEY!, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
   try {
     const cutoff = new Date(now - ttlMs).toISOString();
-    await sb(`kv?key=eq.${encodeURIComponent(key)}&updated_at=lt.${encodeURIComponent(cutoff)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    const del = await fetch(`${SB_URL}/rest/v1/kv?key=eq.${encodeURIComponent(key)}&updated_at=lt.${encodeURIComponent(cutoff)}`, {
+      method: "DELETE",
+      headers: { ...headers, Prefer: "return=minimal" },
+      cache: "no-store",
+    });
+    if (!del.ok) {
+      const body = await del.text();
+      if (missingTable(del.status, body)) {
+        leases.set(key, now + ttlMs);
+        return true;
+      }
+      throw new Error(`Storage error (${del.status})`);
+    }
     const res = await fetch(`${SB_URL}/rest/v1/kv?on_conflict=key`, {
       method: "POST",
-      headers: {
-        apikey: SB_KEY!,
-        Authorization: `Bearer ${SB_KEY}`,
-        "Content-Type": "application/json",
-        Prefer: "resolution=ignore-duplicates,return=representation",
-      },
-      body: JSON.stringify({ key, value: { at: new Date(now).toISOString() }, updated_at: new Date(now).toISOString() }),
+      headers: { ...headers, Prefer: "resolution=ignore-duplicates,return=representation" },
+      body: JSON.stringify({ key, value: { owner }, updated_at: new Date(now).toISOString() }),
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`Storage error (${res.status})`);
     const rows = await res.json();
-    return Array.isArray(rows) && rows.length > 0;
+    const won = Array.isArray(rows) && rows.length > 0;
+    if (won) leases.set(key, now + ttlMs);
+    return won;
   } catch (e) {
-    // No kv table yet: fall back to this instance's own lease.
     console.warn(`kv lease failed for ${key}: ${(e as Error).message}`);
-    return true;
+    return false;
   }
 }
 
-/** Give a lease back early, once the job is done. */
+/** Give a lease back early, once the job is done. Only removes it if this instance holds it. */
 export async function kvRelease(key: string): Promise<void> {
   leases.delete(key);
   if (!useSupabase) return;
   try {
-    await sb(`kv?key=eq.${encodeURIComponent(key)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    await sb(`kv?key=eq.${encodeURIComponent(key)}&value->>owner=eq.${owner}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
   } catch {}
 }

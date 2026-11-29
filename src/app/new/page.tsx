@@ -73,7 +73,8 @@ export default function NewTrip() {
     codeTouched.current = false;
     lookup.current++;
     setLooking(false);
-    setF((old) => ({ ...old, destination: v, destAirport: hit ? hit.iata : old.destAirport }));
+    // A new place clears the old airport; the lookup or a hand-typed code sets the next one.
+    setF((old) => ({ ...old, destination: v, destAirport: hit ? hit.iata : "" }));
   };
 
   // Any place (a town, region, holiday park): find the airports near it that home airports fly to.
@@ -101,8 +102,14 @@ export default function NewTrip() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [f.destination, mode, origins, known]);
-  const toggle = (code: string) =>
+  const toggle = (code: string) => {
+    // Answers for the old set of home airports no longer apply.
+    lookup.current++;
+    setLooking(false);
+    setNearby(null);
+    if (!codeTouched.current && !known.has(f.destination.toLowerCase())) setF((old) => ({ ...old, destAirport: "" }));
     setOrigins((o) => (o.includes(code) ? (o.length > 1 ? o.filter((c) => c !== code) : o) : [...o, code]));
+  };
 
   async function create(destination: string, destAirport: string) {
     setBusy(true);
@@ -145,7 +152,9 @@ export default function NewTrip() {
   }
 
   /** Everywhere the chosen airports fly to. `exact` also prices the trip's dates (one search). */
+  const pricing = useRef(0); // id of the latest Surprise me request
   async function loadSurprise(exact: boolean) {
+    const id = ++pricing.current;
     setBusy(true);
     setError("");
     try {
@@ -154,16 +163,22 @@ export default function NewTrip() {
       const res = await fetch(`/api/surprise?${q}`);
       const body = await res.json();
       if (!res.ok) throw new Error(body.error);
+      if (id !== pricing.current) return;
       setSurprise(body);
       if (!exact) {
         setShown(PAGE);
         setCountry("");
       }
     } catch (err) {
-      setError((err as Error).message);
+      if (id === pricing.current) setError((err as Error).message);
     }
-    setBusy(false);
+    if (id === pricing.current) setBusy(false);
   }
+  const leaveResults = () => {
+    pricing.current++; // drop any pricing still on its way
+    setBusy(false);
+    setSurprise(null);
+  };
 
   const exact = surprise?.exact;
   const priceOf = (d: Destination) => (exact ? (exact.prices[d.iata]?.price ?? Infinity) : cheapest(d) * f.travellers);
@@ -266,7 +281,7 @@ export default function NewTrip() {
                   Show more ({list.length - shown})
                 </button>
               )}
-              <button className="btn alt" onClick={() => setSurprise(null)}>Change dates</button>
+              <button className="btn alt" onClick={leaveResults}>Change dates</button>
             </p>
           </>
         ) : (
